@@ -145,3 +145,19 @@ def test_retry_delay_doubles_caps_and_jitters() -> None:
     assert retry_delay(30, **fixed) == dt.timedelta(hours=1)
     assert retry_delay(1, rand=lambda: 0.0) == dt.timedelta(seconds=1.5)
     assert retry_delay(1, rand=lambda: 0.999999) < dt.timedelta(seconds=2.5)
+
+
+@pytest.mark.django_db
+def test_claim_reads_the_ready_index_however_long_the_queue() -> None:
+    # Regression: `queue = ANY(...)` made every claim sort all ready jobs.
+    Job.objects.bulk_create(Job(task="t", queue=f"q{n % 2}") for n in range(20_000))
+    with connection.cursor() as cursor:
+        cursor.execute("ANALYZE pgqueue_job")
+        cursor.execute(
+            "EXPLAIN " + dequeue._CLAIM_SQL,
+            {"worker": "w", "lease": LEASE, "queues": ["q0", "q1"], "limit": 4},
+        )
+        plan = "\n".join(row[0] for row in cursor.fetchall())
+
+    assert "Index Scan using pgqueue_ready" in plan
+    assert "Seq Scan on pgqueue_job" not in plan

@@ -14,8 +14,9 @@ from django.db import connection
 from django.utils import timezone
 
 from example.shop.models import Invoice, Order
-from example.shop.tasks import add, always_fails, send_invoice, sleep_for
+from example.shop.tasks import add, always_fails, send_invoice, sleep_for, which_attempt
 from pgqueue import dequeue
+from pgqueue.api import current_job
 from pgqueue.models import Job, Schedule
 from pgqueue.worker import Worker, WorkerConfig
 
@@ -230,3 +231,14 @@ def test_survives_dropped_database_connections() -> None:
         wait_until(lambda: Job.objects.get(pk=slow.pk).status == Status.SUCCEEDED)
 
     assert Job.objects.get(pk=slow.pk).attempts == 1
+
+
+def test_tasks_can_read_their_job() -> None:
+    which_attempt.enqueue()
+
+    with running():
+        wait_until(lambda: statuses() == [Status.SUCCEEDED])
+
+    assert Job.objects.get().result == 1
+    with pytest.raises(LookupError):
+        current_job()  # not inside a task

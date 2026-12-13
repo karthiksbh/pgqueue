@@ -1,4 +1,4 @@
-# Development and tests. Postgres listens on 127.0.0.1 only.
+# Development and tests. Everything listens on 127.0.0.1 only.
 services:
   db:
     image: postgres:16-alpine
@@ -14,6 +14,13 @@ services:
       test: ["CMD-SHELL", "pg_isready -U pgqueue"]
       interval: 2s
       retries: 20
+
+  # Only for the Celery benchmark: docker compose --profile bench up -d
+  redis:
+    image: redis:7-alpine
+    profiles: [bench]
+    ports:
+      - "127.0.0.1:6381:6379"
 
 volumes:
   pgdata:

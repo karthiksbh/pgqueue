@@ -40,7 +40,7 @@ from django.db import InterfaceError, OperationalError, connection
 from psycopg import sql
 
 from pgqueue import dequeue, scheduler
-from pgqueue.api import UnknownTask, get_task
+from pgqueue.api import UnknownTask, get_task, running_as
 from pgqueue.backend import django_callable
 from pgqueue.db import CHANNEL
 from pgqueue.models import Job
@@ -176,7 +176,8 @@ class Worker:
         tag = f"[job {job.pk} #{job.attempts}] {job.task}"
         started = time.monotonic()
         try:
-            result = _run(job)
+            with running_as(job):
+                result = _run(job)
         except Exception:
             error = traceback.format_exc()
             status = self._retrying(lambda: dequeue.fail(job, error))

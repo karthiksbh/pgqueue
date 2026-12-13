@@ -10,11 +10,15 @@ Options go through .using(), as in django.tasks, so they never clash with the
 task's own argument names. Enqueueing is an ordinary INSERT plus a NOTIFY: inside
 transaction.atomic() the job commits or rolls back together with your data, and
 idle workers are woken only once it has committed.
+
+Inside a running task, current_job() returns its Job, e.g. to read `attempts`.
 """
 
 import datetime as dt
 import json
-from collections.abc import Callable
+from collections.abc import Callable, Iterator
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
@@ -27,6 +31,7 @@ from pgqueue.models import Job
 MIN_PRIORITY, MAX_PRIORITY = -100, 100
 
 _registry: dict[str, "Task"] = {}
+_current: ContextVar[Job | None] = ContextVar("pgqueue_current_job", default=None)
 
 
 class UnknownTask(LookupError):
@@ -135,6 +140,30 @@ def get_task(name: str) -> Task:
         return _registry[name]
     except KeyError:
         raise UnknownTask(name) from None
+
+
+def current_job() -> Job:
+    """Returns the job the calling task is running as.
+
+    Its `attempts` is this attempt's number, starting at 1.
+
+    Raises:
+        LookupError: Not called from a task a worker is running.
+    """
+    job = _current.get()
+    if job is None:
+        raise LookupError("current_job() is only available inside a running task")
+    return job
+
+
+@contextmanager
+def running_as(job: Job) -> Iterator[None]:
+    """Makes current_job() return `job` inside the block; the worker wraps each task in it."""
+    token = _current.set(job)
+    try:
+        yield
+    finally:
+        _current.reset(token)
 
 
 def _require_json(args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:

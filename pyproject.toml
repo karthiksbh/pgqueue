@@ -11,6 +11,9 @@ dependencies = [
 ]
 
 [dependency-groups]
+bench = [
+    "celery[redis]>=5.5",
+]
 dev = [
     "pytest>=9",
     "pytest-django>=4.11",
@@ -36,6 +39,7 @@ ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S311"] # random is fine for test data
+"bench/*" = ["T201"] # a command-line script reports with print
 
 [tool.pytest.ini_options]
 DJANGO_SETTINGS_MODULE = "example.settings"
