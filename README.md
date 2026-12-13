@@ -1,6 +1,14 @@
 # PGQueue
 
+[![CI](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml/badge.svg)](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml)
+![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
+![Django 6.0](https://img.shields.io/badge/django-6.0-green)
+![Postgres 16](https://img.shields.io/badge/postgres-16-336791)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+
 A durable background-job queue for Django that runs on **Postgres alone**: no Redis, no RabbitMQ. Jobs are never lost, even when workers crash.
+
+**Why Postgres?** Your jobs live in the same database as your data, so enqueueing a job commits or rolls back with the rows it's about. There's no "order saved but email job lost" window, and one less service to run.
 
 ```python
 from django.db import transaction
@@ -38,6 +46,27 @@ python manage.py pgqueue_stats
 - `pgqueue.tasks.purge` to delete old finished jobs in batches.
 - An admin dashboard: counts per queue and status, backlog age, last-hour throughput, Retry/Cancel.
 - A Django Tasks backend: code written with `django.tasks` runs on PGQueue workers.
+
+## How it works
+
+- **Claiming:** workers take jobs with `SELECT … FOR UPDATE SKIP LOCKED`, so many workers can pull from one table without blocking each other or taking the same job.
+- **Leases and heartbeats:** a claimed job is leased to its worker for 30 s, and a heartbeat renews the lease every 10 s. If a worker dies, its leases expire, and a reaper running inside every worker puts the jobs back in the queue.
+- **Fencing:** the attempt number works as a fencing token. Every write that finishes a job checks it, so a worker that froze and lost its lease can't overwrite the newer attempt's result.
+- **Delivery:** at-least-once. A job can run again after a crash, so tasks should be idempotent. Idempotency keys stop duplicate *enqueues*.
+- **Wake-ups:** `enqueue()` sends `pg_notify` and idle workers `LISTEN`, so pickup takes milliseconds. Polling is the fallback for scheduled jobs and missed notifications.
+- **Time:** every lease and schedule uses the database clock (`clock_timestamp()`), never a worker's clock.
+
+## Installation
+
+```python
+# settings.py
+INSTALLED_APPS = [..., "pgqueue"]
+```
+
+```bash
+python manage.py migrate
+python manage.py pgqueue_worker --queues default
+```
 
 ## Django Tasks
 
