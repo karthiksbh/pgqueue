@@ -57,10 +57,6 @@ Schedule.objects.create(
 
 Cron times are UTC. A scheduler that was down fires each missed schedule once, not once per missed slot.
 
-## Not in scope
-
-Workflows and chains, result backends beyond the JSON `result` column, multiple databases, and use without Django.
-
 ## Development
 
 ```bash
