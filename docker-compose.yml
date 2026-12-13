@@ -1,0 +1,19 @@
+# Development and tests. Postgres listens on 127.0.0.1 only.
+services:
+  db:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_USER: pgqueue
+      POSTGRES_PASSWORD: pgqueue
+      POSTGRES_DB: pgqueue
+    ports:
+      - "127.0.0.1:5434:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U pgqueue"]
+      interval: 2s
+      retries: 20
+
+volumes:
+  pgdata:

@@ -1,0 +1,26 @@
+{% extends "admin/change_list.html" %}
+{% block result_list %}
+{% with s=pgqueue %}
+<style>
+  .pgq-summary { margin: 0 0 1.5em; }
+  .pgq-summary td.num, .pgq-summary th.num { text-align: right; }
+  .pgq-chart { display: flex; align-items: flex-end; gap: 1px; height: 60px; margin: .5em 0 1.5em; border-bottom: 1px solid var(--hairline-color); }
+  .pgq-chart span { flex: 1; background: var(--primary); min-height: 1px; }
+</style>
+<div class="pgq-summary">
+  <table>
+    <thead><tr><th>Queue</th>{% for st in s.statuses %}<th class="num">{{ st }}</th>{% endfor %}<th class="num">oldest ready</th></tr></thead>
+    <tbody>
+      {% for queue, counts, oldest in s.rows %}
+      <tr><td>{{ queue }}</td>{% for n in counts %}<td class="num">{{ n }}</td>{% endfor %}<td class="num">{% if oldest %}{{ oldest }}{% else %}–{% endif %}</td></tr>
+      {% empty %}
+      <tr><td colspan="7">No jobs yet.</td></tr>
+      {% endfor %}
+    </tbody>
+  </table>
+  <p>Succeeded in the last hour: <strong>{{ s.last_hour }}</strong> (per minute, oldest on the left)</p>
+  <div class="pgq-chart">{% for n, pct in s.bars %}<span style="height: {{ pct }}%" title="{{ n }}"></span>{% endfor %}</div>
+</div>
+{% endwith %}
+{{ block.super }}
+{% endblock %}
