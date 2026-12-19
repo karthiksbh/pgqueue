@@ -1,0 +1,6 @@
+namespace: pgqueue
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: pgqueue
+resources:
+  - worker.yaml

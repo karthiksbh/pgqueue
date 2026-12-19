@@ -1,0 +1,41 @@
+# Migrations run once per deploy, here, rather than in every worker pod.
+# Jobs are immutable: ./pgqueue-k8s deletes this one before applying it again.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: migrate
+spec:
+  backoffLimit: 3
+  template:
+    spec:
+      restartPolicy: Never
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+      initContainers:
+        # Wait for Postgres instead of failing until it's up.
+        - name: wait-for-postgres
+          image: postgres:16-alpine  # already on the node for the StatefulSet
+          command: ["sh", "-c", "until pg_isready -h postgres -p 5432 -U pgqueue -d pgqueue; do sleep 1; done"]
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 10m, memory: 16Mi}
+            limits: {memory: 32Mi}
+      containers:
+        - name: migrate
+          image: pgqueue:dev
+          imagePullPolicy: IfNotPresent  # imported into k3d, not pulled
+          command: ["python", "manage.py", "migrate", "--noinput"]
+          envFrom:
+            - configMapRef: {name: pgqueue-env}
+            - secretRef: {name: pgqueue-db}
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities: {drop: ["ALL"]}
+          resources:
+            requests: {cpu: 100m, memory: 128Mi}
+            limits: {memory: 256Mi}

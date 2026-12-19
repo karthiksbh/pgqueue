@@ -1,13 +1,16 @@
 """Days 4-10: the worker end to end against Postgres: running jobs, retries, dead
 letters, heartbeats, crash recovery, graceful shutdown, NOTIFY wake-ups,
-priorities, queue selection, the built-in scheduler and dropped connections."""
+priorities, queue selection, the built-in scheduler, dropped connections and the
+health file."""
 
 import datetime as dt
+import os
 import threading
 import time
 from collections.abc import Callable, Iterator
 from contextlib import contextmanager
 from dataclasses import replace
+from pathlib import Path
 
 import pytest
 from django.db import connection
@@ -242,3 +245,12 @@ def test_tasks_can_read_their_job() -> None:
     assert Job.objects.get().result == 1
     with pytest.raises(LookupError):
         current_job()  # not inside a task
+
+
+def test_keeps_its_health_file_fresh(tmp_path: Path) -> None:
+    health = tmp_path / "alive"
+
+    with running(replace(FAST, health_file=health)):
+        wait_until(health.exists)
+        os.utime(health, (0, 0))  # pretend the last loop was long ago
+        wait_until(lambda: time.time() - health.stat().st_mtime < 5)  # the next loop refreshes it

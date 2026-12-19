@@ -42,6 +42,8 @@ python manage.py pgqueue_stats
 - Survives dropped database connections (e.g. a Postgres restart) without losing threads or jobs.
 - A chaos test that `kill -9`s, stops and freezes real workers under 100k jobs (results below).
 - Benchmarks against Celery + Redis on the same machine and tasks (results below).
+- Runs on Kubernetes: health probes, graceful rolling deploys, and the chaos test against real pods (results below).
+- `pgqueue_health`: a liveness check that fails when a worker's main loop is stuck, for Kubernetes or any process manager.
 - `LISTEN/NOTIFY` wake-ups: an idle worker starts a new job ~9 ms after `enqueue()` is called (p50), with polling as the fallback.
 - Priorities (-100..100) and scheduled `run_at` jobs; one worker per queue for per-queue concurrency.
 - Recurring jobs (`Schedule` rows with cron expressions), safe with any number of schedulers running.
@@ -100,6 +102,39 @@ uv run --group bench python bench/run.py            # all measures, ~10 minutes
 uv run --group bench python bench/run.py latency    # or enqueue, throughput, recovery
 ```
 
+## On Kubernetes
+
+`k8s/` deploys PGQueue to a local [k3d](https://k3d.io) cluster: Postgres as a `StatefulSet`, migrations as a one-off `Job`, and workers as a `Deployment`. The same chaos test then runs against the pods.
+
+| Kubernetes does this to a worker | PGQueue's answer |
+|---|---|
+| SIGTERM on every deploy, scale-down and pod delete | `terminationGracePeriodSeconds` (40 s) outlasts `--shutdown-timeout` (30 s): running jobs finish or are released |
+| A crash (OOM kill, node failure) | The lease expires (10 s here) and another pod picks the job up; fencing rejects any late result |
+| A hung worker | A liveness probe (`pgqueue_health`) restarts it when its main loop stops |
+| Rolling deploys | `maxUnavailable: 0`: a new pod starts before an old one stops |
+
+**50,000 jobs, 83 random hits while they ran:**
+
+| Hit | Count |
+|---|---|
+| SIGKILL of the worker process (a crash) | 28 |
+| `kubectl delete pod --force --grace-period=0` | 15 |
+| Graceful pod delete | 19 |
+| Scale the Deployment to 1–4 pods | 12 |
+| Rolling deploy (`kubectl rollout restart`) | 9 |
+
+**Result: 0 lost, 0 attempts run twice, 0 stale results stored.** 84 jobs re-ran, all explained by the crashes (at most 4 in-flight jobs each). Drained at 229 jobs/s on 2 pods × 4 threads.
+
+One thing the cluster taught: a force delete isn't a crash. The kubelet still sends SIGTERM, so workers stop cleanly; a real crash had to be simulated from the node.
+
+```bash
+./pgqueue-k8s up                                   # cluster, image, Postgres, migrations, workers
+./pgqueue-k8s chaos --jobs 50000 --mode mixed --every 2
+./pgqueue-k8s down
+```
+
+Needs Docker, [k3d](https://k3d.io), `kubectl` and `uv`. The cluster has its own kubeconfig, so your default `kubectl` context is untouched.
+
 ## How it works
 
 - **Claiming:** workers take jobs with `SELECT … FOR UPDATE SKIP LOCKED`, so many workers can pull from one table without blocking each other or taking the same job.
@@ -111,15 +146,50 @@ uv run --group bench python bench/run.py latency    # or enqueue, throughput, re
 
 ## Installation
 
+Requires Python 3.13+, Django 6.0 and Postgres 14+ (tested on 16). Not on PyPI yet; install from GitHub:
+
+```bash
+pip install "pgqueue @ git+https://github.com/karthiksbh/pgqueue.git"
+```
+
 ```python
 # settings.py
 INSTALLED_APPS = [..., "pgqueue"]
 ```
 
 ```bash
-python manage.py migrate
+python manage.py migrate                          # creates the job and schedule tables
 python manage.py pgqueue_worker --queues default
 ```
+
+Tasks are found in each installed app's `tasks.py`, the same way Django finds `admin.py`.
+
+### Worker options
+
+| Flag | Default | What it does |
+|---|---|---|
+| `--queues` | `default` | Comma-separated queues this worker takes jobs from |
+| `--concurrency` | `4` | Jobs run at once (threads) |
+| `--lease` | `30` | Seconds a claimed job stays this worker's without a heartbeat; a crashed worker's jobs restart this long after it dies |
+| `--shutdown-timeout` | `30` | On SIGTERM, seconds to let running jobs finish before releasing them |
+| `--poll-interval` | `1` | Longest wait between claims when idle (`LISTEN/NOTIFY` usually wakes it sooner) |
+| `--no-listen` | off | Poll only (see PgBouncer below) |
+| `--with-scheduler` | off | Also fire recurring schedules; safe on every worker |
+| `--health-file` | none | Touch this file every loop, for `pgqueue_health` |
+
+### In production
+
+- **Run workers under a process manager** (systemd, Kubernetes, supervisord) that sends SIGTERM and waits longer than `--shutdown-timeout` before killing. For liveness, start workers with `--health-file /tmp/pgqueue-alive` and probe with `python manage.py pgqueue_health --file /tmp/pgqueue-alive`. [`k8s/workers/worker.yaml`](k8s/workers/worker.yaml) is a complete example.
+- **PgBouncer:** in transaction-pooling mode, `LISTEN` doesn't work. Point workers at Postgres directly (or at a session-mode pool); otherwise they fall back to polling and pickup takes up to `--poll-interval`. Your web processes can keep using PgBouncer to enqueue.
+- **Clean up finished jobs** so the table stays small: schedule `pgqueue.tasks.purge` (see [Recurring jobs](#recurring-jobs)). Dead jobs are kept until you retry or delete them.
+- **Make tasks idempotent.** Delivery is at-least-once: a job whose worker crashes runs again. Use `current_job().attempts` or your own unique constraint to make a repeat harmless.
+
+### Limitations
+
+- Postgres only, and one database (the `default` connection).
+- No workflows: no chains, groups or callbacks between jobs.
+- Results are a JSON column on the job; there's no separate result backend.
+- Throughput is bounded by Postgres commits: about 1,500 jobs/s on a laptop (see the benchmarks). For far more than that, use a broker such as Redis or RabbitMQ.
 
 ## Django Tasks
 
@@ -145,5 +215,7 @@ Cron times are UTC. A scheduler that was down fires each missed schedule once, n
 docker compose up -d      # Postgres on 127.0.0.1:5434
 uv sync
 uv run python manage.py migrate
-uv run pytest
+uv run pytest             # against real Postgres; includes a short chaos run
 ```
+
+`example/` is a small Django project used by the tests, the chaos test and the benchmarks. It isn't part of the installed package.

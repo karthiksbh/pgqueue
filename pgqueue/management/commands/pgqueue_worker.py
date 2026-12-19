@@ -4,6 +4,7 @@ import datetime as dt
 import signal
 import sys
 from argparse import ArgumentParser
+from pathlib import Path
 from types import FrameType
 from typing import Any
 
@@ -27,6 +28,9 @@ class Command(BaseCommand):
         parser.add_argument(
             "--with-scheduler", action="store_true", help="also fire recurring schedules"
         )
+        parser.add_argument(
+            "--health-file", type=Path, help="touch this file on every loop (for pgqueue_health)"
+        )
 
     def handle(self, *args: Any, **opts: Any) -> None:
         config = WorkerConfig(
@@ -37,6 +41,7 @@ class Command(BaseCommand):
             poll_interval=opts["poll_interval"],
             listen=not opts["no_listen"],
             run_scheduler=opts["with_scheduler"],
+            health_file=opts["health_file"],
         )
         worker = Worker(config)
         signals: set[int] = set()

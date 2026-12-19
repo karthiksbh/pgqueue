@@ -1,0 +1,76 @@
+#!/usr/bin/env bash
+# The Kubernetes lab on a local k3d cluster (needs docker, k3d, kubectl, uv).
+#
+#   ./pgqueue-k8s up                  create the cluster, build and load the image, deploy
+#   ./pgqueue-k8s status              pods and job counts
+#   ./pgqueue-k8s chaos [options]     e.g. --jobs 20000 --mode mixed (see manage.py chaos)
+#   ./pgqueue-k8s down                delete the cluster and everything in it
+#
+# The cluster gets its own kubeconfig, so your default kubectl context is untouched.
+set -euo pipefail
+cd "$(dirname "$0")"
+
+CLUSTER=pgqueue
+NS=pgqueue
+PORT=${PGQUEUE_K8S_PORT:-5435}  # local end of the tunnel to Postgres, for chaos
+
+use_cluster() {
+  KUBECONFIG=$(k3d kubeconfig write "$CLUSTER")
+  export KUBECONFIG
+}
+
+up() {
+  if ! k3d cluster get "$CLUSTER" >/dev/null 2>&1; then
+    # No Traefik: nothing here takes HTTP traffic, and it saves memory.
+    k3d cluster create "$CLUSTER" --agents 1 --k3s-arg "--disable=traefik@server:0" \
+      --kubeconfig-update-default=false --wait
+  fi
+  use_cluster
+  docker build -t pgqueue:dev .
+  k3d image import pgqueue:dev --cluster "$CLUSTER"
+  # Jobs are immutable, so the migrate Job is recreated on every deploy.
+  kubectl -n "$NS" delete job migrate --ignore-not-found 2>/dev/null || true
+  kubectl apply -k k8s/base
+  kubectl -n "$NS" wait --for=condition=complete job/migrate --timeout=5m
+  kubectl apply -k k8s
+  # Same image tag, new contents: restart so the pods pick it up.
+  kubectl -n "$NS" rollout restart deploy/worker
+  kubectl -n "$NS" rollout status deploy/worker --timeout=5m
+  status
+}
+
+status() {
+  use_cluster
+  kubectl -n "$NS" get pods -o wide
+  kubectl -n "$NS" exec deploy/worker -- python manage.py pgqueue_stats
+}
+
+chaos() {
+  use_cluster
+  # A tunnel to Postgres for the chaos command, closed on exit. (Global, not
+  # local: the EXIT trap runs after this function has returned.)
+  kubectl -n "$NS" port-forward pod/postgres-0 "$PORT:5432" >/dev/null 2>&1 &
+  TUNNEL=$!
+  trap 'kill "$TUNNEL" 2>/dev/null || true' EXIT
+  for _ in $(seq 50); do
+    (exec 3<>"/dev/tcp/127.0.0.1/$PORT") 2>/dev/null && break
+    sleep 0.2
+  done
+  if ! kill -0 "$TUNNEL" 2>/dev/null; then
+    echo "Couldn't open a tunnel on port $PORT (in use?). Set PGQUEUE_K8S_PORT to another port." >&2
+    exit 1
+  fi
+  PGHOST=127.0.0.1 PGPORT=$PORT PGUSER=pgqueue PGDATABASE=pgqueue \
+    PGPASSWORD=$(kubectl -n "$NS" get secret pgqueue-db -o jsonpath='{.data.PGPASSWORD}' | base64 -d) \
+    uv run python manage.py chaos --target k8s --namespace "$NS" "$@"
+}
+
+down() {
+  k3d cluster delete "$CLUSTER"
+}
+
+case "${1:-}" in
+  up | status | down) "$1" ;;
+  chaos) shift; chaos "$@" ;;
+  *) sed -n '2,8p' "$0" | cut -c3-; exit 1 ;;
+esac

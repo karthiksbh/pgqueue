@@ -33,6 +33,7 @@ import traceback
 import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
+from pathlib import Path
 from typing import Any
 
 import psycopg
@@ -64,6 +65,8 @@ class WorkerConfig:
         listen: Wake on NOTIFY when jobs are enqueued, instead of only polling.
         run_scheduler: Also fire recurring schedules, every `schedule_interval`.
             Safe to enable on every worker (see pgqueue.scheduler).
+        health_file: Touched on every pass of the main loop, so its age shows
+            whether the worker is stuck (see the pgqueue_health command).
     """
 
     queues: tuple[str, ...] = ("default",)
@@ -75,6 +78,7 @@ class WorkerConfig:
     listen: bool = True
     run_scheduler: bool = False
     schedule_interval: float = 5.0
+    health_file: Path | None = None
 
     def __post_init__(self) -> None:
         if self.concurrency < 1:
@@ -137,6 +141,8 @@ class Worker:
             # Clear before claiming, not after waiting: a wake-up that arrives while
             # we claim must cut the next wait short rather than be lost.
             self._wake.clear()
+            if cfg.health_file is not None:
+                cfg.health_file.touch()  # before any query: a database outage isn't a hang
             try:
                 if time.monotonic() - last_reap >= cfg.reap_interval:
                     dequeue.reap()

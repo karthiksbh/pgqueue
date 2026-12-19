@@ -1,0 +1,33 @@
+# Postgres and migrations. Workers (../workers) are applied only after the
+# migrate Job completes, so they never start against a missing schema.
+namespace: pgqueue
+labels:
+  - pairs:
+      app.kubernetes.io/part-of: pgqueue
+resources:
+  - namespace.yaml
+  - postgres.yaml
+  - migrate.yaml
+generatorOptions:
+  # Fixed names, so ../workers can reference them. Changing a value therefore
+  # needs `kubectl rollout restart`; fine for a lab.
+  disableNameSuffixHash: true
+configMapGenerator:
+  - name: pgqueue-env
+    literals:
+      - PGHOST=postgres
+      - PGPORT=5432
+      - DEBUG=0
+secretGenerator:
+  # Dev-only credentials for a throwaway local cluster. A real deployment would
+  # create this Secret out of band (or with sealed-secrets / external-secrets).
+  # POSTGRES_* configure the Postgres image; PG* are what Django reads.
+  - name: pgqueue-db
+    literals:
+      - POSTGRES_USER=pgqueue
+      - POSTGRES_PASSWORD=pgqueue-k8s-dev
+      - POSTGRES_DB=pgqueue
+      - PGUSER=pgqueue
+      - PGPASSWORD=pgqueue-k8s-dev
+      - PGDATABASE=pgqueue
+      - SECRET_KEY=pgqueue-k8s-dev-only

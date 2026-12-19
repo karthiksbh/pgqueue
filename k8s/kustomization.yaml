@@ -1,0 +1,5 @@
+# The whole lab. ./pgqueue-k8s applies base/ first, waits for the migrate Job,
+# then applies everything (kubectl apply -k k8s/).
+resources:
+  - base
+  - workers

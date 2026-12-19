@@ -1,0 +1,13 @@
+.git
+.venv
+.github
+**/__pycache__
+.pytest_cache
+.ruff_cache
+bench
+docs
+tests
+k8s
+PLAN.md
+.env
+pgqueue-k8s
