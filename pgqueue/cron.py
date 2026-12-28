@@ -72,7 +72,7 @@ def next_after(cron: Cron, after: dt.datetime) -> dt.datetime:
     Raises:
         CronError: The expression doesn't fire within five years (e.g. Feb 30).
     """
-    t = after.astimezone(dt.UTC).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
+    t = after.astimezone(dt.timezone.utc).replace(second=0, microsecond=0) + dt.timedelta(minutes=1)
     limit = t + _MAX_SEARCH
     while t < limit:
         if t.month not in cron.months:

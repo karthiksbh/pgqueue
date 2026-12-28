@@ -35,7 +35,7 @@ _LIST_FIELDS = (
     "finished_at",
 )
 
-type View = Callable[..., HttpResponse]
+View = Callable[..., HttpResponse]
 
 
 def _can_view(request: HttpRequest) -> bool:

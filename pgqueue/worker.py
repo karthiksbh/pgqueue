@@ -19,6 +19,12 @@ be recorded is retried once its lease expires.
 Stopping (SIGTERM/SIGINT via the management command) stops claiming, lets
 running jobs finish for up to `shutdown_timeout`, then releases whatever is
 still running so another worker can pick it up straight away.
+
+A job that outruns its task's `timeout` is failed (and retried per its
+`retries`) and its lease is no longer extended. Python can't kill the thread,
+so it stays stuck: the health file goes stale while any thread is, and a
+worker whose every thread is stuck stops itself, so a process manager or
+liveness probe restarts it.
 """
 
 import datetime as dt
@@ -34,7 +40,7 @@ import uuid
 from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
-from typing import Any
+from typing import Any, TypeVar
 
 import psycopg
 from django.db import InterfaceError, OperationalError, connection
@@ -42,7 +48,6 @@ from psycopg import sql
 
 from pgqueue import dequeue, scheduler
 from pgqueue.api import UnknownTask, get_task, running_as
-from pgqueue.backend import django_callable
 from pgqueue.db import CHANNEL
 from pgqueue.models import Job
 
@@ -50,6 +55,8 @@ logger = logging.getLogger(__name__)
 
 # What Django raises when the connection is gone; anything else is a bug to surface.
 _CONNECTION_ERRORS = (OperationalError, InterfaceError)
+
+_T = TypeVar("_T")
 
 
 @dataclass(frozen=True)
@@ -92,12 +99,17 @@ class Worker:
 
     Attributes:
         name: Unique id written as the lease owner: host, pid and a random suffix.
+        all_stuck: Set when the worker stopped itself because every thread was
+            stuck in a timed-out job; the process should exit non-zero.
     """
 
     def __init__(self, config: WorkerConfig, *, name: str | None = None) -> None:
         self.config = config
         self.name = name or f"{socket.gethostname()}:{os.getpid()}:{uuid.uuid4().hex[:6]}"
+        self.all_stuck = False
         self._inflight: dict[int, Job] = {}
+        self._deadlines: dict[int, float] = {}  # job id -> time.monotonic() it must end by
+        self._stuck: set[int] = set()  # timed out, but its thread is still running it
         self._lock = threading.Lock()
         self._jobs: queue.Queue[Job | None] = queue.Queue()
         self._wake = threading.Event()  # a thread freed up, a job arrived, or we're stopping
@@ -141,9 +153,17 @@ class Worker:
             # Clear before claiming, not after waiting: a wake-up that arrives while
             # we claim must cut the next wait short rather than be lost.
             self._wake.clear()
-            if cfg.health_file is not None:
+            with self._lock:
+                stuck = len(self._stuck)
+            if cfg.health_file is not None and not stuck:
                 cfg.health_file.touch()  # before any query: a database outage isn't a hang
+            if stuck >= cfg.concurrency:
+                logger.error("worker %s: every thread is stuck in a timed-out job", self.name)
+                self.all_stuck = True
+                self.stop()
+                break
             try:
+                self._fail_overdue()
                 if time.monotonic() - last_reap >= cfg.reap_interval:
                     dequeue.reap()
                     last_reap = time.monotonic()
@@ -174,6 +194,8 @@ class Worker:
                 finally:
                     with self._lock:
                         self._inflight.pop(job.pk, None)
+                        self._deadlines.pop(job.pk, None)
+                        self._stuck.discard(job.pk)
                     self._wake.set()
         finally:
             connection.close()  # each thread has its own Django connection
@@ -181,6 +203,10 @@ class Worker:
     def _execute(self, job: Job) -> None:
         tag = f"[job {job.pk} #{job.attempts}] {job.task}"
         started = time.monotonic()
+        timeout = _timeout(job)
+        if timeout is not None:
+            with self._lock:
+                self._deadlines[job.pk] = started + timeout
         try:
             with running_as(job):
                 result = _run(job)
@@ -192,12 +218,35 @@ class Worker:
         if self._retrying(lambda: dequeue.complete(job, result)):
             logger.info("%s succeeded in %.2fs", tag, time.monotonic() - started)
 
+    def _fail_overdue(self) -> None:
+        """Fails jobs that outran their timeout, so they're retried without this thread."""
+        now = time.monotonic()
+        with self._lock:
+            overdue = [
+                self._inflight[pk]
+                for pk, deadline in self._deadlines.items()
+                if deadline <= now and pk not in self._stuck
+            ]
+            # Marked first: the heartbeat stops extending these, so even if fail()
+            # below doesn't get through, the lease expires and the reaper retries it.
+            self._stuck.update(job.pk for job in overdue)
+        for job in overdue:
+            error = f"TimeoutError: job ran longer than its {_timeout(job)}s timeout"
+            status = dequeue.fail(job, error)
+            logger.error(
+                "[job %s #%s] %s timed out -> %s; its thread is stuck until the task returns",
+                job.pk,
+                job.attempts,
+                job.task,
+                status or "lease lost",
+            )
+
     def _heartbeat(self) -> None:
         interval = self.config.lease.total_seconds() / 3
         try:
             while not self._heartbeat_stop.wait(interval):
                 with self._lock:
-                    ids = list(self._inflight)
+                    ids = [pk for pk in self._inflight if pk not in self._stuck]
                 try:
                     held = dequeue.extend(self.name, ids, lease=self.config.lease)
                 except _CONNECTION_ERRORS:
@@ -235,7 +284,7 @@ class Worker:
         logger.exception("worker %s: database connection lost in %s", self.name, where)
         connection.close()  # this thread's next query opens a fresh one
 
-    def _retrying[T](self, call: Callable[[], T], *, attempts: int = 3) -> T:
+    def _retrying(self, call: Callable[[], _T], *, attempts: int = 3) -> _T:
         """Runs `call`, reconnecting and retrying when the connection drops.
 
         Safe because every finishing write is conditional: repeating one that
@@ -274,15 +323,31 @@ class Worker:
             thread.join(timeout=1.5)  # the listener checks for stop every second
 
 
+def _timeout(job: Job) -> float | None:
+    try:
+        return get_task(job.task).timeout
+    except UnknownTask:
+        return None  # a django.tasks job, or one _run will fail as unknown
+
+
 def _run(job: Job) -> Any:
     """Calls the job's function and checks the result can be stored."""
     try:
         func = get_task(job.task).func
     except UnknownTask:
-        func = django_callable(job)  # a job enqueued through django.tasks, or UnknownTask
+        func = _django_callable(job)  # a job enqueued through django.tasks, or UnknownTask
     result = func(*job.args, **job.kwargs)
     try:
         json.dumps(result)
     except TypeError as exc:
         raise TypeError(f"task returned a value that isn't JSON-serialisable: {exc}") from exc
     return result
+
+
+def _django_callable(job: Job) -> Callable[..., Any]:
+    try:
+        # Imported here: pgqueue.backend needs django.tasks, which is Django 6.0+.
+        from pgqueue.backend import django_callable
+    except ImportError:
+        raise UnknownTask(job.task) from None
+    return django_callable(job)

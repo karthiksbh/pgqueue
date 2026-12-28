@@ -1,8 +1,8 @@
 # PGQueue
 
 [![CI](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml/badge.svg)](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml)
-![Python 3.13](https://img.shields.io/badge/python-3.13-blue)
-![Django 6.0](https://img.shields.io/badge/django-6.0-green)
+![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
+![Django 5.2 | 6.0](https://img.shields.io/badge/django-5.2%20%7C%206.0-green)
 ![Postgres 16](https://img.shields.io/badge/postgres-16-336791)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
 
@@ -15,7 +15,7 @@ from django.db import transaction
 from pgqueue.api import task
 
 
-@task(queue="emails", retries=5)
+@task(queue="emails", retries=5, timeout=60)
 def send_invoice(order_id: int) -> None: ...
 
 
@@ -38,6 +38,7 @@ python manage.py pgqueue_stats
 - Fencing tokens: a worker that lost its lease can't overwrite a newer attempt.
 - Transactional enqueue and idempotency keys.
 - Retries with exponential backoff and jitter, then a `dead` state with the traceback.
+- Per-task timeouts: a job that hangs is failed and retried, and a worker whose threads are all stuck exits so it gets restarted.
 - Graceful shutdown: running jobs finish; anything left is released for other workers.
 - Survives dropped database connections (e.g. a Postgres restart) without losing threads or jobs.
 - A chaos test that `kill -9`s, stops and freezes real workers under 100k jobs (results below).
@@ -50,7 +51,7 @@ python manage.py pgqueue_stats
 - `pgqueue.tasks.purge` to delete old finished jobs in batches.
 - An admin dashboard: counts per queue and status, backlog age, last-hour throughput, Retry/Cancel.
 - A read-only jobs dashboard (React): live status counts, queues, and recent jobs with their arguments, results and errors.
-- A Django Tasks backend: code written with `django.tasks` runs on PGQueue workers.
+- A Django Tasks backend (Django 6.0+): code written with `django.tasks` runs on PGQueue workers.
 
 ## Chaos test
 
@@ -147,11 +148,13 @@ Needs Docker, [k3d](https://k3d.io), `kubectl` and `uv`. The cluster has its own
 
 ## Installation
 
-Requires Python 3.13+, Django 6.0 and Postgres 14+ (tested on 16). Not on PyPI yet; install from GitHub:
+Requires Python 3.10+, Django 5.2 or 6.0, psycopg 3 and Postgres 14+ (tested on 16). The package is `django-pgq`; you import it as `pgqueue`. Not on PyPI yet; install from GitHub:
 
 ```bash
-pip install "pgqueue @ git+https://github.com/karthiksbh/pgqueue.git"
+pip install "django-pgq[binary] @ git+https://github.com/karthiksbh/pgqueue.git"
 ```
+
+`[binary]` pulls in psycopg's prebuilt wheels. Leave it out if your project already installs psycopg 3 (for example `psycopg[c]`). Projects still on psycopg2 need to move to psycopg 3, which Django supports as a drop-in.
 
 ```python
 # settings.py
@@ -184,15 +187,20 @@ Tasks are found in each installed app's `tasks.py`, the same way Django finds `a
 - **PgBouncer:** in transaction-pooling mode, `LISTEN` doesn't work. Point workers at Postgres directly (or at a session-mode pool); otherwise they fall back to polling and pickup takes up to `--poll-interval`. Your web processes can keep using PgBouncer to enqueue.
 - **Clean up finished jobs** so the table stays small: schedule `pgqueue.tasks.purge` (see [Recurring jobs](#recurring-jobs)). Dead jobs are kept until you retry or delete them.
 - **Make tasks idempotent.** Delivery is at-least-once: a job whose worker crashes runs again. Use `current_job().attempts` or your own unique constraint to make a repeat harmless.
+- **Give slow tasks a timeout** (`@task(timeout=60)`, in seconds). When an attempt runs past it, the job fails (and is retried per `retries`) and its lease stops being renewed. Python can't kill a thread, so that thread stays busy until the function returns. While any thread is stuck, the worker stops touching its `--health-file`, so `pgqueue_health` fails and the worker is restarted. A worker whose threads are *all* stuck exits with status 1 on its own. Timeouts still matter inside the task: give HTTP calls their own timeout so a thread is freed rather than stuck.
 
 ### Limitations
 
 - Postgres only, and one database (the `default` connection).
+- Workers run jobs on threads. CPU-heavy tasks share the GIL, so run more worker processes rather than more threads.
+- `django.tasks` jobs (the Django Tasks backend) have no timeout.
 - No workflows: no chains, groups or callbacks between jobs.
 - Results are a JSON column on the job; there's no separate result backend.
 - Throughput is bounded by Postgres commits: about 1,500 jobs/s on a laptop (see the benchmarks). For far more than that, use a broker such as Redis or RabbitMQ.
 
 ## Django Tasks
+
+Needs Django 6.0+. On Django 5.2, PGQueue works through `@task` as above.
 
 ```python
 TASKS = {"default": {"BACKEND": "pgqueue.backend.PGQueueBackend", "QUEUES": ["default", "emails"]}}

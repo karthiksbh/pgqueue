@@ -8,11 +8,11 @@ ENV UV_COMPILE_BYTECODE=1 UV_LINK_MODE=copy UV_PROJECT_ENVIRONMENT=/opt/venv
 WORKDIR /app
 # Dependencies first, so code changes don't reinstall them.
 COPY pyproject.toml uv.lock ./
-RUN uv sync --frozen --no-dev --no-install-project
+RUN uv sync --frozen --no-dev --extra binary --no-install-project
 COPY README.md manage.py ./
 COPY pgqueue pgqueue
 COPY example example
-RUN uv sync --frozen --no-dev
+RUN uv sync --frozen --no-dev --extra binary
 
 # Runtime stage: the venv and the code, without uv or build caches.
 FROM python:3.13-slim

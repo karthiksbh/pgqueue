@@ -17,7 +17,14 @@ from django.db import connection
 from django.utils import timezone
 
 from example.shop.models import Invoice, Order
-from example.shop.tasks import add, always_fails, send_invoice, sleep_for, which_attempt
+from example.shop.tasks import (
+    add,
+    always_fails,
+    hangs,
+    send_invoice,
+    sleep_for,
+    which_attempt,
+)
 from pgqueue import dequeue
 from pgqueue.api import current_job
 from pgqueue.models import Job, Schedule
@@ -254,3 +261,43 @@ def test_keeps_its_health_file_fresh(tmp_path: Path) -> None:
         wait_until(health.exists)
         os.utime(health, (0, 0))  # pretend the last loop was long ago
         wait_until(lambda: time.time() - health.stat().st_mtime < 5)  # the next loop refreshes it
+
+
+def test_a_job_past_its_timeout_fails_and_its_late_result_is_discarded() -> None:
+    hangs.enqueue(2)  # timeout 0.3 s, retries=0
+
+    with running():
+        started = time.monotonic()
+        wait_until(lambda: statuses() == [Status.DEAD])
+        assert time.monotonic() - started < 1.5, "failed by the timeout, not by finishing"
+        assert "TimeoutError" in Job.objects.get().last_error
+        time.sleep(2)  # the stuck thread returns and tries to record its result
+
+    job = Job.objects.get()
+    assert (job.status, job.result) == (Status.DEAD, None)
+
+
+def test_a_stuck_thread_lets_the_health_file_go_stale(tmp_path: Path) -> None:
+    health = tmp_path / "alive"
+
+    with running(replace(FAST, health_file=health)):
+        wait_until(health.exists)
+        hangs.enqueue(1.5)
+        wait_until(lambda: statuses() == [Status.DEAD])
+        os.utime(health, (0, 0))
+        time.sleep(0.3)
+        assert health.stat().st_mtime == 0, "touched while a thread is stuck"
+        wait_until(lambda: time.time() - health.stat().st_mtime < 5)  # fresh once it returns
+
+
+def test_a_worker_whose_every_thread_is_stuck_stops_itself() -> None:
+    worker = Worker(replace(FAST, concurrency=1))
+    thread = threading.Thread(target=worker.run)
+    thread.start()
+    hangs.enqueue(1.5)
+
+    thread.join(timeout=10)
+
+    assert not thread.is_alive()
+    assert worker.all_stuck
+    assert statuses() == [Status.DEAD]

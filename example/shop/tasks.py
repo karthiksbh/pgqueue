@@ -5,8 +5,6 @@ import random
 import time
 
 from django.db import transaction
-from django.tasks import TaskContext
-from django.tasks import task as django_task
 
 from example.shop.models import ChaosEffect, ChaosExecution, Invoice, Order
 from pgqueue.api import current_job, task
@@ -37,6 +35,13 @@ def sleep_for(seconds: float) -> float:
     return seconds
 
 
+@task(retries=0, timeout=0.3)
+def hangs(seconds: float) -> float:
+    """Outruns its timeout when `seconds` is above 0.3."""
+    time.sleep(seconds)
+    return seconds
+
+
 @task
 def which_attempt() -> int:
     return current_job().attempts
@@ -56,27 +61,6 @@ def chaos_job(n: int) -> dict[str, int]:
         ChaosEffect.objects.bulk_create([ChaosEffect(n=n)], ignore_conflicts=True)
     time.sleep(random.uniform(0.005, 0.05))  # noqa: S311 - test timing
     return {"attempt": attempt}
-
-
-# Written against django.tasks, run by PGQueue through pgqueue.backend.
-@django_task(priority=5)
-def multiply(a: int, b: int) -> int:
-    return a * b
-
-
-@django_task(takes_context=True)
-def attempt_number(context: TaskContext) -> int:
-    return context.attempt
-
-
-@django_task
-async def async_double(n: int) -> int:
-    return n * 2
-
-
-@django_task
-def django_fails() -> None:
-    raise ValueError("bad input")
 
 
 # Benchmark tasks (bench/run.py); bench/celery_app.py has the Celery twins.

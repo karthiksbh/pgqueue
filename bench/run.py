@@ -163,7 +163,7 @@ class _Celery:
         pass
 
 
-type Queue = _PGQueue | _Celery
+Queue = _PGQueue | _Celery
 
 
 def _spawn(command: list[str], env: dict[str, str]) -> subprocess.Popen[bytes]:

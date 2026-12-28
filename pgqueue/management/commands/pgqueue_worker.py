@@ -62,3 +62,7 @@ class Command(BaseCommand):
         signal.signal(signal.SIGTERM, on_signal)
         signal.signal(signal.SIGINT, on_signal)
         worker.run()
+        if worker.all_stuck:
+            # Threads can't be killed, so only a new process gets them back.
+            self.stderr.write("Every thread is stuck in a timed-out job; exiting to be restarted.")
+            sys.exit(1)

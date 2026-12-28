@@ -48,6 +48,8 @@ class Task:
         run_at: Earliest time to run; None means now.
         key: Idempotency key; enqueueing again while a job with this key is
             queued, running or succeeded returns that job instead.
+        timeout: Seconds an attempt may run before it counts as failed and is
+            retried; None means no limit. Set on the task, not per enqueue.
     """
 
     func: Callable[..., Any]
@@ -57,12 +59,15 @@ class Task:
     retries: int = 5
     run_at: dt.datetime | None = None
     key: str | None = None
+    timeout: float | None = None
 
     def __post_init__(self) -> None:
         if not MIN_PRIORITY <= self.priority <= MAX_PRIORITY:
             raise ValueError(f"priority must be {MIN_PRIORITY}..{MAX_PRIORITY}")
         if self.retries < 0:
             raise ValueError("retries can't be negative")
+        if self.timeout is not None and self.timeout <= 0:
+            raise ValueError("timeout must be positive")
         if self.run_at is not None and timezone.is_naive(self.run_at):
             raise ValueError("run_at must be timezone-aware")
 
@@ -119,11 +124,17 @@ def task(
     queue: str = "default",
     priority: int = 0,
     retries: int = 5,
+    timeout: float | None = None,
 ) -> Any:
-    """Registers a function as a background task; usable with or without arguments."""
+    """Registers a function as a background task; usable with or without arguments.
+
+    Python can't kill a thread, so a timed-out attempt is failed and retried
+    elsewhere while its thread keeps running; see pgqueue.worker.
+    """
 
     def register(f: Callable[..., Any]) -> Task:
-        registered = Task(f, f"{f.__module__}.{f.__qualname__}", queue, priority, retries)
+        name = f"{f.__module__}.{f.__qualname__}"
+        registered = Task(f, name, queue, priority, retries, timeout=timeout)
         _registry[registered.name] = registered
         return registered
 

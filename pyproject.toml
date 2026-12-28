@@ -1,20 +1,42 @@
 [project]
-name = "pgqueue"
+name = "django-pgq"
 version = "0.1.0"
 description = "A durable job queue for Django on Postgres alone: no lost jobs, proven under crashes."
 readme = "README.md"
 license = "MIT"
-requires-python = ">=3.13"
+requires-python = ">=3.10"
+# psycopg without an extra, so projects choose the build: `django-pgq[binary]`
+# for wheels, or psycopg[c] compiled against their own libpq.
 dependencies = [
-    "django>=6,<6.1",
-    "psycopg[binary]>=3.2",
+    "django>=5.2",
+    "psycopg>=3.2",
 ]
+classifiers = [
+    "Framework :: Django",
+    "Framework :: Django :: 5.2",
+    "Framework :: Django :: 6.0",
+    "License :: OSI Approved :: MIT License",
+    "Programming Language :: Python :: 3",
+    "Programming Language :: Python :: 3.10",
+    "Programming Language :: Python :: 3.11",
+    "Programming Language :: Python :: 3.12",
+    "Programming Language :: Python :: 3.13",
+    "Topic :: Database",
+    "Topic :: System :: Distributed Computing",
+]
+
+[project.optional-dependencies]
+binary = ["psycopg[binary]>=3.2"]
+
+[project.urls]
+Repository = "https://github.com/karthiksbh/pgqueue"
 
 [dependency-groups]
 bench = [
     "celery[redis]>=5.5",
 ]
 dev = [
+    "psycopg[binary]>=3.2",
     "pytest>=9",
     "pytest-django>=4.11",
     "ruff>=0.17",
@@ -30,7 +52,7 @@ module-name = "pgqueue"
 
 [tool.ruff]
 line-length = 100
-target-version = "py313"
+target-version = "py310"
 extend-exclude = ["*/migrations/*"]
 
 [tool.ruff.lint]
@@ -39,6 +61,7 @@ ignore = ["S101"]
 
 [tool.ruff.lint.per-file-ignores]
 "tests/*" = ["S311"] # random is fine for test data
+"tests/test_backend.py" = ["E402"] # imports follow the django.tasks importorskip
 "bench/*" = ["T201"] # a command-line script reports with print
 
 [tool.pytest.ini_options]

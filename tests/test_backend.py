@@ -5,12 +5,16 @@ import threading
 import time
 
 import pytest
+
+pytest.importorskip("django.tasks", reason="django.tasks needs Django 6.0+")
+
 from django.db import transaction
 from django.tasks import TaskResultStatus, default_task_backend
 from django.tasks.exceptions import TaskResultDoesNotExist
 from django.utils import timezone
 
-from example.shop.tasks import add, async_double, attempt_number, django_fails, multiply
+from example.shop.django_tasks import async_double, attempt_number, django_fails, multiply
+from example.shop.tasks import add
 from pgqueue.models import Job
 from pgqueue.worker import Worker, WorkerConfig
 
