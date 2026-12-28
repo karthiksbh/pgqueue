@@ -18,11 +18,13 @@ class Stats:
         counts: {queue: {status: number of jobs}}.
         oldest_ready: How long the oldest ready job has been waiting, per queue.
         per_minute: Jobs succeeded in each of the last 60 minutes, oldest first.
+        now: The database time the snapshot was taken.
     """
 
     counts: dict[str, dict[str, int]]
     oldest_ready: dict[str, dt.timedelta]
     per_minute: list[int]
+    now: dt.datetime
 
 
 def snapshot() -> Stats:
@@ -45,4 +47,4 @@ def snapshot() -> Stats:
     )
     by_minute = {row["minute"]: row["n"] for row in finished}
     per_minute = [by_minute.get(start + dt.timedelta(minutes=i), 0) for i in range(60)]
-    return Stats(counts, oldest_ready, per_minute)
+    return Stats(counts, oldest_ready, per_minute, now)

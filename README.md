@@ -49,6 +49,7 @@ python manage.py pgqueue_stats
 - Recurring jobs (`Schedule` rows with cron expressions), safe with any number of schedulers running.
 - `pgqueue.tasks.purge` to delete old finished jobs in batches.
 - An admin dashboard: counts per queue and status, backlog age, last-hour throughput, Retry/Cancel.
+- A read-only jobs dashboard (React): live status counts, queues, and recent jobs with their arguments, results and errors.
 - A Django Tasks backend: code written with `django.tasks` runs on PGQueue workers.
 
 ## Chaos test
@@ -208,6 +209,23 @@ Schedule.objects.create(
 ```
 
 Cron times are UTC. A scheduler that was down fires each missed schedule once, not once per missed slot.
+
+## Jobs dashboard
+
+A read-only page for watching jobs: counts by status, each queue's backlog age, the last hour's throughput, and the 50 newest jobs. Filter by status or queue, and open a job to see its arguments, result, last error and lease. It refreshes every 5 seconds.
+
+```python
+# urls.py
+urlpatterns = [..., path("pgqueue/", include("pgqueue.urls"))]
+```
+
+Only active staff users with the `pgqueue.view_job` permission can open it, the same people who can see jobs in the admin. Nothing on the page changes a job; retry and cancel stay in the admin.
+
+The page is a small React app in `dashboard/`, built into `pgqueue/static/`, so installing PGQueue doesn't need Node. To change it:
+
+```bash
+cd dashboard && npm install && npm run build
+```
 
 ## Development
 
