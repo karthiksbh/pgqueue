@@ -28,6 +28,7 @@ liveness probe restarts it.
 """
 
 import datetime as dt
+import inspect
 import json
 import logging
 import os
@@ -43,6 +44,7 @@ from pathlib import Path
 from typing import Any, TypeVar
 
 import psycopg
+from asgiref.sync import async_to_sync
 from django.db import InterfaceError, OperationalError, connection
 from psycopg import sql
 
@@ -336,6 +338,8 @@ def _run(job: Job) -> Any:
         func = get_task(job.task).func
     except UnknownTask:
         func = _django_callable(job)  # a job enqueued through django.tasks, or UnknownTask
+    if inspect.iscoroutinefunction(func):
+        func = async_to_sync(func)  # @task works on `async def` too
     result = func(*job.args, **job.kwargs)
     try:
         json.dumps(result)

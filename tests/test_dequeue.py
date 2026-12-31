@@ -1,4 +1,4 @@
-"""Day 3 and 5: claiming with SKIP LOCKED, fencing, leases and the reaper."""
+"""Claiming with SKIP LOCKED, fencing, leases and the reaper."""
 
 import datetime as dt
 import threading

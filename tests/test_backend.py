@@ -1,4 +1,4 @@
-"""Day 13: tasks written with django.tasks run on PGQueue."""
+"""Tasks written with django.tasks run on PGQueue."""
 
 import datetime as dt
 import threading

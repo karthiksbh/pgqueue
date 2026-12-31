@@ -24,6 +24,11 @@ def add(a: int, b: int) -> int:
     return a + b
 
 
+@task
+async def add_later(a: int, b: int) -> int:
+    return a + b
+
+
 @task(retries=2)
 def always_fails(message: str) -> None:
     raise RuntimeError(message)

@@ -1,5 +1,5 @@
-"""Week 4: a short chaos run on every CI build (the full run is `manage.py chaos`),
-plus the Kubernetes hits against a fake kubectl."""
+"""A short chaos run on every CI build (the full run is `manage.py chaos`), plus the
+Kubernetes hits against a fake kubectl."""
 
 import json
 from pathlib import Path

@@ -1,4 +1,4 @@
-"""Day 10: cron parsing and fire times (pure, no database)."""
+"""Cron parsing and fire times (pure, no database)."""
 
 import datetime as dt
 

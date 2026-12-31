@@ -1,4 +1,4 @@
-"""Day 10: recurring jobs fire once per slot, however many schedulers run."""
+"""Recurring jobs fire once per slot, however many schedulers run."""
 
 import datetime as dt
 import threading

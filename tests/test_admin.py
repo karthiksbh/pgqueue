@@ -1,4 +1,4 @@
-"""Days 11-12: retry and cancel, purging old jobs, stats and the admin dashboard."""
+"""Retry and cancel, purging old jobs, stats and the admin dashboard."""
 
 import datetime as dt
 

@@ -1,4 +1,4 @@
-"""Week 3: the pgqueue_health liveness check (no database needed)."""
+"""The pgqueue_health liveness check (no database needed)."""
 
 import os
 import time

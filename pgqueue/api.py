@@ -104,12 +104,9 @@ class Task:
         if self.key is None:
             job.save()
         else:
-            try:
-                # Savepoint: a duplicate key mustn't break the caller's transaction.
-                with transaction.atomic():
-                    job.save()
-            except IntegrityError:
-                return Job.objects.get(idempotency_key=self.key, status__in=Job.LIVE_STATUSES)
+            existing = _save_unless_key_taken(job, self.key)
+            if existing is not None:
+                return existing
         notify(self.queue)
         return job
 
@@ -175,6 +172,24 @@ def running_as(job: Job) -> Iterator[None]:
         yield
     finally:
         _current.reset(token)
+
+
+def _save_unless_key_taken(job: Job, key: str) -> Job | None:
+    """Inserts `job`, or returns the live job that already holds `key`."""
+    for _ in range(3):
+        try:
+            # Savepoint: a duplicate key mustn't break the caller's transaction.
+            with transaction.atomic():
+                job.save()
+            return None
+        except IntegrityError:
+            pass
+        existing = Job.objects.filter(idempotency_key=key, status__in=Job.LIVE_STATUSES).first()
+        if existing is not None:
+            return existing
+        # The job holding the key went dead, was cancelled or was purged between
+        # our INSERT and this read, so the key is free again: try once more.
+    raise IntegrityError(f"idempotency key {key!r} kept changing hands; enqueue again")
 
 
 def _require_json(args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:

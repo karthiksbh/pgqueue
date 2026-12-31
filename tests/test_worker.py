@@ -1,7 +1,6 @@
-"""Days 4-10: the worker end to end against Postgres: running jobs, retries, dead
-letters, heartbeats, crash recovery, graceful shutdown, NOTIFY wake-ups,
-priorities, queue selection, the built-in scheduler, dropped connections and the
-health file."""
+"""The worker end to end against Postgres: running jobs, retries, dead letters,
+heartbeats, crash recovery, graceful shutdown, NOTIFY wake-ups, priorities,
+queue selection, the built-in scheduler, dropped connections and the health file."""
 
 import datetime as dt
 import os
@@ -19,6 +18,7 @@ from django.utils import timezone
 from example.shop.models import Invoice, Order
 from example.shop.tasks import (
     add,
+    add_later,
     always_fails,
     hangs,
     send_invoice,
@@ -81,6 +81,16 @@ def test_runs_jobs_and_stores_results() -> None:
     results = {j.pk: j.result for j in Job.objects.all()}
     assert [results[j.pk] for j in jobs[:20]] == [i + i for i in range(20)]
     assert Invoice.objects.filter(order=order).count() == 1
+
+
+def test_runs_async_tasks() -> None:
+    job = add_later.enqueue(2, 3)
+
+    with running():
+        wait_until(lambda: statuses() == [Status.SUCCEEDED])
+
+    job.refresh_from_db()
+    assert job.result == 5
 
 
 def test_failing_job_retries_then_goes_dead(no_backoff: None) -> None:

@@ -25,7 +25,6 @@ from typing import Any
 
 from django.db import IntegrityError, transaction
 from django.db.models import DateTimeField, ExpressionWrapper, F
-from django.utils import timezone
 
 from pgqueue.backoff import retry_delay
 from pgqueue.db import DbNow, notify
@@ -85,7 +84,7 @@ def complete(job: Job, result: Any) -> bool:
         job,
         status=Status.SUCCEEDED,
         result=result,
-        finished_at=timezone.now(),
+        finished_at=DbNow(),
         last_error="",
     )
 
@@ -97,7 +96,7 @@ def fail(job: Job, error: str) -> Status | None:
         The job's new status, or None if the lease was lost.
     """
     if job.attempts >= job.max_attempts:
-        done = _finish(job, status=Status.DEAD, last_error=error, finished_at=timezone.now())
+        done = _finish(job, status=Status.DEAD, last_error=error, finished_at=DbNow())
         return Status.DEAD if done else None
     run_at = _db_now_plus(retry_delay(job.attempts))
     done = _finish(job, status=Status.QUEUED, last_error=error, run_at=run_at)

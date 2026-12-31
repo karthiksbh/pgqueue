@@ -1,4 +1,4 @@
-"""Day 2: the @task API, transactional enqueue and idempotency keys."""
+"""The @task API, transactional enqueue and idempotency keys."""
 
 import datetime as dt
 
@@ -63,6 +63,24 @@ def test_key_can_be_reused_once_the_job_is_dead() -> None:
     new = add.using(key="k").enqueue(1, 1)
 
     assert new.pk != old.pk
+
+
+def test_key_freed_between_insert_and_lookup_is_taken(monkeypatch: pytest.MonkeyPatch) -> None:
+    old = add.using(key="k").enqueue(1, 1)
+    real_filter = Job.objects.filter
+
+    def cancel_old_first(*args: object, **kwargs: object) -> object:
+        # Runs after the INSERT hit the old job's key: the old job is cancelled
+        # just before enqueue looks it up.
+        monkeypatch.setattr(Job.objects, "filter", real_filter)
+        real_filter(pk=old.pk).update(status=Job.Status.CANCELLED)
+        return real_filter(*args, **kwargs)
+
+    monkeypatch.setattr(Job.objects, "filter", cancel_old_first)
+    new = add.using(key="k").enqueue(1, 1)
+
+    assert new.pk != old.pk
+    assert new.status == Job.Status.QUEUED
 
 
 def test_arguments_must_be_json() -> None:
