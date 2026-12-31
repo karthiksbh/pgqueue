@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml/badge.svg)](https://github.com/karthiksbh/pgqueue/actions/workflows/ci.yml)
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
-![Django 5.2 | 6.0](https://img.shields.io/badge/django-5.2%20%7C%206.0-green)
+![Django 5.2 | 6.0 | 6.1](https://img.shields.io/badge/django-5.2%20%7C%206.0%20%7C%206.1-green)
 ![Postgres 14+](https://img.shields.io/badge/postgres-14%2B-336791)
 [![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](https://github.com/karthiksbh/pgqueue/blob/main/LICENSE)
 
@@ -29,7 +29,7 @@ send_invoice.using(key="invoice-42").enqueue(order_id=42)  # no duplicates per k
 
 ## Install
 
-Python 3.10+, Django 5.2 or 6.0, psycopg 3, Postgres 14+.
+Python 3.10+, Django 5.2, 6.0 or 6.1, psycopg 3, Postgres 14+.
 
 ```bash
 pip install "django-pgq[binary]"
