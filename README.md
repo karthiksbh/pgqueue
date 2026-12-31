@@ -4,7 +4,7 @@
 ![Python 3.10+](https://img.shields.io/badge/python-3.10%2B-blue)
 ![Django 5.2 | 6.0](https://img.shields.io/badge/django-5.2%20%7C%206.0-green)
 ![Postgres 14+](https://img.shields.io/badge/postgres-14%2B-336791)
-[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](LICENSE)
+[![License: MIT](https://img.shields.io/badge/license-MIT-lightgrey)](https://github.com/karthiksbh/pgqueue/blob/main/LICENSE)
 
 Background jobs for Django that run on the Postgres you already have. No Redis, no RabbitMQ, and jobs survive worker crashes.
 
@@ -32,7 +32,7 @@ send_invoice.using(key="invoice-42").enqueue(order_id=42)  # no duplicates per k
 Python 3.10+, Django 5.2 or 6.0, psycopg 3, Postgres 14+.
 
 ```bash
-pip install "django-pgq[binary] @ git+https://github.com/karthiksbh/pgqueue.git"
+pip install "django-pgq[binary]"
 ```
 
 Drop `[binary]` if you already install psycopg 3 yourself. (Still on psycopg2? Django supports psycopg 3 as a drop-in.)
@@ -64,7 +64,7 @@ Workers claim jobs with `SELECT … FOR UPDATE SKIP LOCKED`, so they never take 
 
 The attempt number works as a fencing token: a worker that froze and lost its lease can't overwrite the result of the attempt that replaced it.
 
-Delivery is at-least-once. A job can run twice if its worker crashes halfway through, so keep tasks idempotent (`current_job().attempts` tells you which attempt you're on). More detail is in [docs/design.md](docs/design.md).
+Delivery is at-least-once. A job can run twice if its worker crashes halfway through, so keep tasks idempotent (`current_job().attempts` tells you which attempt you're on). More detail is in [docs/design.md](https://github.com/karthiksbh/pgqueue/blob/main/docs/design.md).
 
 ## Does it actually hold up?
 
@@ -114,7 +114,7 @@ No chains, groups or chords. Arguments and results must be JSON.
 
 ## Running it in production
 
-- Run workers under systemd, Kubernetes or supervisord, and give them longer than `--shutdown-timeout` (30 s) to stop. For liveness, use `--health-file /tmp/pgqueue-alive` with `pgqueue_health --file /tmp/pgqueue-alive`. See [k8s/workers/worker.yaml](k8s/workers/worker.yaml).
+- Run workers under systemd, Kubernetes or supervisord, and give them longer than `--shutdown-timeout` (30 s) to stop. For liveness, use `--health-file /tmp/pgqueue-alive` with `pgqueue_health --file /tmp/pgqueue-alive`. See [k8s/workers/worker.yaml](https://github.com/karthiksbh/pgqueue/blob/main/k8s/workers/worker.yaml).
 - If you use PgBouncer in transaction mode, `LISTEN` won't work. Point workers straight at Postgres, or they'll fall back to polling. Web processes can keep using PgBouncer.
 - Schedule `pgqueue.tasks.purge` to delete old finished jobs, and let autovacuum visit the table more often:
   ```sql

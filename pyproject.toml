@@ -1,9 +1,10 @@
 [project]
 name = "django-pgq"
 version = "0.1.0"
-description = "A durable job queue for Django on Postgres alone: no lost jobs, proven under crashes."
+description = "Background jobs for Django on the Postgres you already have. No Redis or RabbitMQ."
 readme = "README.md"
 license = "MIT"
+license-files = ["LICENSE"]
 requires-python = ">=3.10"
 # psycopg without an extra, so projects choose the build: `django-pgq[binary]`
 # for wheels, or psycopg[c] compiled against their own libpq.
@@ -11,11 +12,12 @@ dependencies = [
     "django>=5.2",
     "psycopg>=3.2",
 ]
+keywords = ["django", "postgres", "queue", "background-jobs", "tasks", "celery-alternative"]
 classifiers = [
+    "Development Status :: 4 - Beta",
     "Framework :: Django",
     "Framework :: Django :: 5.2",
     "Framework :: Django :: 6.0",
-    "License :: OSI Approved :: MIT License",
     "Programming Language :: Python :: 3",
     "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
@@ -29,7 +31,9 @@ classifiers = [
 binary = ["psycopg[binary]>=3.2"]
 
 [project.urls]
+Homepage = "https://github.com/karthiksbh/pgqueue"
 Repository = "https://github.com/karthiksbh/pgqueue"
+Issues = "https://github.com/karthiksbh/pgqueue/issues"
 
 [dependency-groups]
 bench = [
